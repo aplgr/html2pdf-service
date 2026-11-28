@@ -431,7 +431,7 @@ func renderPDFInExistingTab(ctx context.Context, html, url string, paper config.
 					return err
 				}
 				if frames.FrameTree == nil || frames.FrameTree.Frame == nil {
-					return errors.New("Chrome did not return the document frame")
+					return errors.New("chrome did not return the document frame")
 				}
 				_, err = cdp.Call(ctx, target, page.SetDocumentContent, page.SetDocumentContentParams{
 					FrameID: frames.FrameTree.Frame.ID,
