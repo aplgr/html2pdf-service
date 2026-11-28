@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/gofiber/fiber/v2"
@@ -414,47 +415,57 @@ func renderPDFWithChrome(html, url string, paper config.PaperSize, margin float6
 // renderPDFInExistingTab renders either raw HTML or a remote URL into PDF within a pre-existing chromedp tab.
 func renderPDFInExistingTab(ctx context.Context, html, url string, paper config.PaperSize, margin float64) ([]byte, error) {
 	var pdfBuf []byte
-	var actions []chromedp.Action
+	var actions []chromedp.Action[chromedp.Void]
 
 	if url != "" {
 		actions = append(actions,
 			chromedp.Navigate(url),
-			chromedp.WaitReady("body", chromedp.ByQuery),
+			chromedp.WaitReady(chromedp.CSS("body")),
 		)
 	} else {
 		actions = append(actions,
 			chromedp.Navigate("about:blank"),
-			chromedp.ActionFunc(func(ctx context.Context) error {
-				frame, err := page.GetFrameTree().Do(ctx)
+			chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+				frames, err := cdp.Call(ctx, target, page.GetFrameTree, cdp.Empty{})
 				if err != nil {
 					return err
 				}
-				return page.SetDocumentContent(frame.Frame.ID, html).Do(ctx)
+				if frames.FrameTree == nil || frames.FrameTree.Frame == nil {
+					return errors.New("chrome did not return the document frame")
+				}
+				_, err = cdp.Call(ctx, target, page.SetDocumentContent, page.SetDocumentContentParams{
+					FrameID: frames.FrameTree.Frame.ID,
+					HTML:    html,
+				})
+				return err
 			}),
-			chromedp.WaitReady("body", chromedp.ByQuery),
+			chromedp.WaitReady(chromedp.CSS("body")),
 		)
 	}
 
 	actions = append(actions,
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return waitForRenderReady(ctx, 15*time.Second)
+		chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+			return waitForRenderReady(ctx, target, 15*time.Second)
 		}),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			var err error
-			pdfBuf, _, err = page.PrintToPDF().
-				WithPrintBackground(true).
-				WithPaperWidth(paper.Width).
-				WithPaperHeight(paper.Height).
-				WithMarginTop(margin).
-				WithMarginBottom(margin).
-				WithMarginLeft(margin).
-				WithMarginRight(margin).
-				Do(ctx)
+		chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+			printBackground := true
+			rendered, err := cdp.Call(ctx, target, page.PrintToPDF, page.PrintToPDFParams{
+				PrintBackground: &printBackground,
+				PaperWidth:      paper.Width,
+				PaperHeight:     paper.Height,
+				MarginTop:       &margin,
+				MarginBottom:    &margin,
+				MarginLeft:      &margin,
+				MarginRight:     &margin,
+			})
+			if err == nil {
+				pdfBuf = rendered.Data
+			}
 			return err
 		}),
 	)
 
-	if err := chromedp.Run(ctx, actions...); err != nil {
+	if err := chromedp.Do(ctx, actions...); err != nil {
 		return nil, err
 	}
 	return pdfBuf, nil
@@ -462,13 +473,16 @@ func renderPDFInExistingTab(ctx context.Context, html, url string, paper config.
 
 // waitForRenderReady waits until the page finished loading and critical assets are available.
 // This avoids rendering PDFs before CDN assets (CSS/fonts/images) are loaded.
-func waitForRenderReady(ctx context.Context, timeout time.Duration) error {
+func waitForRenderReady(ctx context.Context, target *chromedp.Target, timeout time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	deadline := time.Now().Add(timeout)
 
 	// 1) Document readyState
 	for time.Now().Before(deadline) {
-		var state string
-		if err := chromedp.Evaluate(`document.readyState`, &state).Do(ctx); err != nil {
+		state, err := chromedp.Evaluate[string](`document.readyState`)(ctx, target)
+		if err != nil {
 			return err
 		}
 		if state == "complete" {
@@ -480,9 +494,9 @@ func waitForRenderReady(ctx context.Context, timeout time.Duration) error {
 	// 2) Optional explicit hook: allow examples to signal "I'm ready"
 	// If the flag is undefined, we don't block on it.
 	for time.Now().Before(deadline) {
-		var ok bool
 		expr := `(typeof window.__HTML2PDF_READY__ === "undefined") || (window.__HTML2PDF_READY__ === true)`
-		if err := chromedp.Evaluate(expr, &ok).Do(ctx); err != nil {
+		ok, err := chromedp.Evaluate[bool](expr)(ctx, target)
+		if err != nil {
 			return err
 		}
 		if ok {
@@ -493,9 +507,9 @@ func waitForRenderReady(ctx context.Context, timeout time.Duration) error {
 
 	// 3) Fonts loaded (if Font Loading API exists)
 	for time.Now().Before(deadline) {
-		var loaded bool
 		expr := `(document.fonts && document.fonts.status) ? (document.fonts.status === "loaded") : true`
-		if err := chromedp.Evaluate(expr, &loaded).Do(ctx); err != nil {
+		loaded, err := chromedp.Evaluate[bool](expr)(ctx, target)
+		if err != nil {
 			return err
 		}
 		if loaded {
@@ -506,9 +520,9 @@ func waitForRenderReady(ctx context.Context, timeout time.Duration) error {
 
 	// 4) Images loaded (complete==true means loaded or failed; we mainly avoid "still downloading")
 	for time.Now().Before(deadline) {
-		var done bool
 		expr := `Array.from(document.images || []).every(img => img.complete)`
-		if err := chromedp.Evaluate(expr, &done).Do(ctx); err != nil {
+		done, err := chromedp.Evaluate[bool](expr)(ctx, target)
+		if err != nil {
 			return err
 		}
 		if done {

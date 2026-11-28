@@ -164,7 +164,7 @@ func TestRenderPDFInExistingTab_ContextCanceled(t *testing.T) {
 func TestWaitForRenderReady_ContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := waitForRenderReady(ctx, 10*time.Millisecond); err == nil {
+	if err := waitForRenderReady(ctx, nil, 10*time.Millisecond); err == nil {
 		t.Fatalf("expected canceled-context error")
 	}
 }

@@ -82,6 +82,7 @@ func NewPool(cfg config.Config) (*Pool, error) {
 		chromedp.UserDataDir(profileDir),
 		chromedp.NoFirstRun,
 		chromedp.NoDefaultBrowserCheck,
+		chromedp.WSURLReadTimeout(chromeStartupTimeout(cfg)),
 
 		// Avoid Vulkan/ANGLE issues in minimal container environments.
 		chromedp.Flag("disable-gpu", true),
@@ -124,17 +125,23 @@ func NewPool(cfg config.Config) (*Pool, error) {
 		p.sem <- struct{}{}
 	}
 
-	// Warm up Chrome once.
-	warmupTimeout := time.Duration(cfg.PDF.TimeoutSecs) * time.Second
-	if warmupTimeout < 10*time.Second {
-		warmupTimeout = 10 * time.Second
-	}
-	warmupCtx, cancel := context.WithTimeout(browserCtx, warmupTimeout)
-	_ = chromedp.Run(warmupCtx, chromedp.Navigate("about:blank"))
-	cancel()
+	warmBrowser(browserCtx)
 
 	logging.Info("Chrome pool initialized", "tabs", cfg.PDF.ChromePoolSize, "profile_dir", profileDir)
 	return p, nil
+}
+
+// Use the owning context for the first run: chromedp binds the started browser
+// process to that context. Cancelling a short-lived child after warm-up would
+// stop Chromium for every request. The allocator bounds DevTools startup.
+func warmBrowser(ctx context.Context) {
+	if err := chromedp.Do(ctx); err != nil {
+		logging.Warn("Chrome pool warm-up failed", "error", err)
+	}
+}
+
+func chromeStartupTimeout(cfg config.Config) time.Duration {
+	return max(10*time.Second, time.Duration(cfg.PDF.TimeoutSecs)*time.Second)
 }
 
 // Acquire blocks until capacity is available or ctx is cancelled.
@@ -244,6 +251,7 @@ func (p *Pool) Restart() error {
 		chromedp.UserDataDir(profileDir),
 		chromedp.NoFirstRun,
 		chromedp.NoDefaultBrowserCheck,
+		chromedp.WSURLReadTimeout(chromeStartupTimeout(p.cfg)),
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("disable-gpu-compositing", true),
 		chromedp.Flag("disable-features", "Vulkan,UseSkiaRenderer"),
@@ -265,6 +273,7 @@ func (p *Pool) Restart() error {
 
 	p.allocCtx, p.allocCancel = chromedp.NewExecAllocator(context.Background(), opts...)
 	p.browserCtx, p.browserCancel = chromedp.NewContext(p.allocCtx)
+	warmBrowser(p.browserCtx)
 
 	atomic.AddUint64(&p.restarts, 1)
 	p.lastRestart.Store(time.Now())
