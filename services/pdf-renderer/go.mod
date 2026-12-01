@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/alicebob/miniredis/v2 v2.40.0
-	github.com/chromedp/cdproto v0.157.8
+	github.com/chromedp/cdproto v0.160.12
 	github.com/chromedp/chromedp v0.21.0
 	github.com/gofiber/fiber/v2 v2.52.16
 	github.com/redis/go-redis/v9 v9.23.0
