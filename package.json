@@ -7,7 +7,7 @@
     "build:docs": "npm run docs:vendor"
   },
   "dependencies": {
-    "alpinejs": "^3.17.5",
+    "alpinejs": "^3.17.6",
     "bootstrap": "^5.3.9",
     "bootstrap-icons": "^1.13.2",
     "htmx.org": "^2.0.11"
