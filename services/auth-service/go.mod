@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/gofiber/fiber/v2 v2.52.16
-	github.com/gofiber/storage/memory/v2 v2.1.2
+	github.com/gofiber/storage/memory/v2 v2.2.0
 	github.com/gofiber/storage/redis/v2 v2.0.3
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/rs/zerolog v1.35.1
